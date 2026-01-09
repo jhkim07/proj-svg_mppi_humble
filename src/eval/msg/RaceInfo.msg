@@ -1,4 +1,4 @@
-Header header
+std_msgs/Header header
 int32 ego_lap_count
 float32 ego_elapsed_time
 bool ego_collision

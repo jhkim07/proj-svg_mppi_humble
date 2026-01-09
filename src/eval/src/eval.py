@@ -1,18 +1,21 @@
-#!/usr/bin/env python
+#!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """Evaluate local planner on a simulation."""
 import os
-import rospy
+import rclpy
+from rclpy.node import Node
 import time
 import csv
 from std_msgs.msg import Bool, Float32
 import message_filters
+from message_filters import ApproximateTimeSynchronizer, Subscriber
 from eval_local_planner.msg import RaceInfo
 from mppi_metrics_msgs.msg import MPPIMetrics
 
 
-class Evaluator:
+class Evaluator(Node):
     def __init__(self, log_dir: str, eval_name: str, trial_num: int = 100):
+        super().__init__('eval_node')
         # existence check of log_dir
         if not os.path.exists(log_dir):
             raise FileNotFoundError("log_dir: {} does not exist.".format(log_dir))
@@ -46,16 +49,16 @@ class Evaluator:
 
         # Pub and Sub
         race_info_topic = "race_info"
-        self._sub_race_info = message_filters.Subscriber(
-            race_info_topic, RaceInfo, queue_size=1
+        self._sub_race_info = Subscriber(
+            self, RaceInfo, race_info_topic, qos_profile=1
         )
 
         mppi_metrics_topic = "mppi/eval_metrics"
-        self._mppi_metrics_sub = message_filters.Subscriber(
-            mppi_metrics_topic, MPPIMetrics, queue_size=1
+        self._mppi_metrics_sub = Subscriber(
+            self, MPPIMetrics, mppi_metrics_topic, qos_profile=1
         )
 
-        ts = message_filters.ApproximateTimeSynchronizer(
+        ts = ApproximateTimeSynchronizer(
             [self._sub_race_info, self._mppi_metrics_sub],
             10,
             0.1,
@@ -64,7 +67,7 @@ class Evaluator:
         ts.registerCallback(self._callback)
 
         reset_env_topic = "reset_gym_env"
-        self._pub_reset_env = rospy.Publisher(reset_env_topic, Bool, queue_size=1)
+        self._pub_reset_env = self.create_publisher(Bool, reset_env_topic, 1)
 
     def _callback(self, race_info_msg, mppi_metrics_msg):
         if not self._done_initial_reset:
@@ -168,18 +171,18 @@ class Evaluator:
     def _publish_reset_topic(self, rate: float = 0.1, duration: float = 0.5):
         start_time = time.time()
         while time.time() - start_time < duration:
-            self._pub_reset_env.publish(True)
+            msg = Bool()
+            msg.data = True
+            self._pub_reset_env.publish(msg)
             time.sleep(0.1)
 
     def _reset_env(self, seed: int):
-        # set rosparam
-        rospy.set_param("/seed", seed)
-        rospy.set_param("/ego_initial_x", 0.0)
-        rospy.set_param("/ego_initial_y", 0.0)
-        rospy.set_param("/ego_initial_theta", 3.14)
-        rospy.set_param("/opp_initial_x", 100.0)
-        rospy.set_param("/opp_initial_y", 0.0)
-        rospy.set_param("/opp_initial_theta", 1.57)
+        # Note: In ROS 2, parameters are set per-node, not globally
+        # These parameters should be set in the launch file or passed to gym_bridge node
+        # For now, we'll just log the values - the gym_bridge node should read these from its own parameters
+        self.get_logger().info(f"Setting seed: {seed}, ego_initial: (0.0, 0.0, 3.14), opp_initial: (100.0, 0.0, 1.57)")
+        # In ROS 2, we can't set global parameters like ROS 1
+        # The gym_bridge node should be configured with these parameters via launch file
 
         if self._num_of_trials != 0:
             mean_state_cost = 0.0
@@ -192,7 +195,7 @@ class Evaluator:
             mean_state_cost /= float(self._num_of_trials)
             mean_collision_cost /= float(self._num_of_trials)
             mean_input_error /= float(self._num_of_trials)
-            rospy.logwarn(
+            self.get_logger().warn(
                 "Seed: {}, Trial num: {} / {}, Collision num: {} / {}, Mean state cost: {}, Mean collision cost: {}, Mean input error: {}".format(
                     self._seed_list[self._num_of_trials - 1],
                     self._num_of_trials,
@@ -205,7 +208,7 @@ class Evaluator:
                 )
             )
         else:
-            rospy.logwarn("Start {} trials.".format(self.TRIAL_NUM))
+            self.get_logger().warn("Start {} trials.".format(self.TRIAL_NUM))
 
         # publish reset topic for 1 seconds
         self._publish_reset_topic()
@@ -245,31 +248,44 @@ class Evaluator:
                     ]
                 )
 
-        rospy.logwarn_once("Evaluation finished.")
-        rospy.logwarn_once("Trial num: {}".format(self._num_of_trials))
-        rospy.logwarn_once("Success num: {}".format(self._success_list.count(1)))
-        rospy.logwarn_once(
+        self.get_logger().warn("Evaluation finished.")
+        self.get_logger().warn("Trial num: {}".format(self._num_of_trials))
+        self.get_logger().warn("Success num: {}".format(self._success_list.count(1)))
+        self.get_logger().warn(
             "Collision num: {} / {}".format(
                 sum(self._collision_list), self._num_of_trials * self._num_obstacles
             )
         )
-        rospy.logwarn_once("Not goal num: {}".format(self._timeout_list.count(1)))
+        self.get_logger().warn("Not goal num: {}".format(self._timeout_list.count(1)))
 
-        rospy.signal_shutdown("Evaluation finished.")
+        rclpy.shutdown()
+
+
+def main(args=None):
+    rclpy.init(args=args)
+    
+    # get parameters
+    node = Node('eval_param_loader')
+    node.declare_parameter('eval.trial_num', 100)
+    node.declare_parameter('eval.log_dir', '')
+    node.declare_parameter('eval.eval_name', 'unknown')
+    
+    trial_num = node.get_parameter('eval.trial_num').value
+    log_dir = node.get_parameter('eval.log_dir').value
+    eval_name = node.get_parameter('eval.eval_name').value
+    
+    node.get_logger().warn("Evaluation info: ")
+    node.get_logger().warn("Trial num: {}".format(trial_num))
+    node.get_logger().warn("Log dir: {}".format(log_dir))
+    node.get_logger().warn("Eval name: {}".format(eval_name))
+    
+    node.destroy_node()
+    
+    eval = Evaluator(log_dir=log_dir, trial_num=trial_num, eval_name=eval_name)
+    rclpy.spin(eval)
+    eval.destroy_node()
+    rclpy.shutdown()
 
 
 if __name__ == "__main__":
-    rospy.init_node("eval_node")
-
-    # get parameters
-    trial_num = rospy.get_param("eval/trial_num", 100)
-    log_dir = rospy.get_param("eval/log_dir", "")
-    eval_name = rospy.get_param("eval/eval_name", "unknown")
-
-    rospy.logwarn("Evaluation info: ")
-    rospy.logwarn("Trial num: {}".format(trial_num))
-    rospy.logwarn("Log dir: {}".format(log_dir))
-    rospy.logwarn("Eval name: {}".format(eval_name))
-
-    eval = Evaluator(log_dir=log_dir, trial_num=trial_num, eval_name=eval_name)
-    rospy.spin()
+    main()

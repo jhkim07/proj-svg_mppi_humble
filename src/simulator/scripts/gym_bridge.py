@@ -1,6 +1,7 @@
-#!/usr/bin/env python
-import rospy
-from sensor_msgs.msg import LaserScan
+#!/usr/bin/env python3
+import rclpy
+from rclpy.node import Node
+from sensor_msgs.msg import LaserScan, JointState
 from nav_msgs.msg import Odometry
 from geometry_msgs.msg import PoseStamped
 from geometry_msgs.msg import TransformStamped
@@ -8,43 +9,119 @@ from geometry_msgs.msg import Transform
 from geometry_msgs.msg import Quaternion
 from ackermann_msgs.msg import AckermannDriveStamped
 
-from std_msgs.msg import Bool, Int32, Float32, std_msgs
+from std_msgs.msg import Bool, Int32, Float32
 from visualization_msgs.msg import MarkerArray, Marker
 
 from f1tenth_gym_ros.msg import RaceInfo
-from tf2_ros import transform_broadcaster
-from tf.transformations import quaternion_from_euler
+from tf2_ros import TransformBroadcaster
 import numpy as np
+
+# Replace tf_transformations.quaternion_from_euler
+def quaternion_from_euler(roll, pitch, yaw):
+    """Convert Euler angles to quaternion (w, x, y, z)"""
+    cy = np.cos(yaw * 0.5)
+    sy = np.sin(yaw * 0.5)
+    cp = np.cos(pitch * 0.5)
+    sp = np.sin(pitch * 0.5)
+    cr = np.cos(roll * 0.5)
+    sr = np.sin(roll * 0.5)
+    
+    qw = cr * cp * cy + sr * sp * sy
+    qx = sr * cp * cy - cr * sp * sy
+    qy = cr * sp * cy + sr * cp * sy
+    qz = cr * cp * sy - sr * sp * cy
+    
+    return np.array([qx, qy, qz, qw])
 from agents import PurePursuitAgent, StaticAgent
+
+# Import f110_gym from f1tenth_gym package
+import sys
+import os
+# Add the f1tenth_gym path to sys.path
+# The f1tenth_gym is installed in the same directory as this script
+script_dir = os.path.dirname(os.path.abspath(__file__))
+# Path: install/f1tenth_gym_ros/lib/f1tenth_gym_ros/f1tenth_gym/gym
+f1tenth_gym_path = os.path.join(script_dir, 'f1tenth_gym', 'gym')
+f1tenth_gym_path = os.path.abspath(f1tenth_gym_path)
+if os.path.exists(f1tenth_gym_path) and f1tenth_gym_path not in sys.path:
+    sys.path.insert(0, f1tenth_gym_path)
+    print(f"Added f1tenth_gym path: {f1tenth_gym_path}")
+else:
+    print(f"Warning: f1tenth_gym path not found: {f1tenth_gym_path}")
 
 from f110_gym.envs.base_classes import Integrator
 
 import gym
 
 
-class GymBridge(object):
+class GymBridge(Node):
     def __init__(self):
+        super().__init__('gym_bridge')
         # get params
-        self.ego_scan_topic = rospy.get_param("ego_scan_topic")
-        self.ego_odom_topic = rospy.get_param("ego_odom_topic")
-        self.opp_odom_topic = rospy.get_param("opp_odom_topic")
-        self.ego_drive_topic = rospy.get_param("ego_drive_topic")
-        self.race_info_topic = rospy.get_param("race_info_topic")
-        self.reset_gym_env_topic = rospy.get_param("gym_reset_topic")
+        self.declare_parameter('ego_scan_topic', 'ego_racecar/scan')
+        self.declare_parameter('ego_odom_topic', 'ego_racecar/odom')
+        self.declare_parameter('opp_odom_topic', 'opp_racecar/odom')
+        self.declare_parameter('ego_drive_topic', 'ego_racecar/drive')
+        self.declare_parameter('race_info_topic', 'race_info')
+        self.declare_parameter('gym_reset_topic', 'reset_gym_env')
 
-        self.scan_distance_to_base_link = rospy.get_param("scan_distance_to_base_link")
+        self.declare_parameter('scan_distance_to_base_link', 0.265)
 
-        self.map_path = rospy.get_param("map_path")
-        self.map_img_ext = rospy.get_param("map_img_ext")
-        print(self.map_path, self.map_img_ext)
+        self.declare_parameter('map_path', '')
+        self.declare_parameter('map_img_ext', '.png')
 
-        scan_fov = rospy.get_param("scan_fov")
-        scan_beams = rospy.get_param("scan_beams")
+        self.ego_scan_topic = self.get_parameter('ego_scan_topic').value
+        self.ego_odom_topic = self.get_parameter('ego_odom_topic').value
+        self.opp_odom_topic = self.get_parameter('opp_odom_topic').value
+        self.ego_drive_topic = self.get_parameter('ego_drive_topic').value
+        self.race_info_topic = self.get_parameter('race_info_topic').value
+        self.reset_gym_env_topic = self.get_parameter('gym_reset_topic').value
+
+        self.scan_distance_to_base_link = self.get_parameter('scan_distance_to_base_link').value
+
+        self.map_path = self.get_parameter('map_path').value
+        self.map_img_ext = self.get_parameter('map_img_ext').value
+        
+        # If map_path is empty or invalid, try to find default map
+        import os
+        if not self.map_path or self.map_path == "":
+            # Try to find map in package share directory
+            try:
+                from ament_index_python.packages import get_package_share_directory
+                package_dir = get_package_share_directory('f1tenth_gym_ros')
+                default_map = os.path.join(package_dir, 'maps', 'map.yaml')
+                if os.path.exists(default_map):
+                    self.map_path = default_map
+                    self.get_logger().info(f"Using default map: {self.map_path}")
+                else:
+                    self.get_logger().error(f"Map file not found: {default_map}")
+            except Exception as e:
+                self.get_logger().error(f"Failed to find default map: {e}")
+        
+        # Validate map file exists
+        if self.map_path and not os.path.exists(self.map_path):
+            self.get_logger().error(f"Map file does not exist: {self.map_path}")
+        
+        print(f"Map path: {self.map_path}, Map ext: {self.map_img_ext}")
+
+        self.declare_parameter('scan_fov', 4.7)
+        self.declare_parameter('scan_beams', 1080)
+        scan_fov = self.get_parameter('scan_fov').value
+        scan_beams = self.get_parameter('scan_beams').value
         self.angle_min = -scan_fov / 2.0
         self.angle_max = scan_fov / 2.0
         self.angle_inc = scan_fov / scan_beams
 
-        self.csv_path = rospy.get_param("waypoints_path")
+        self.declare_parameter('waypoints_path', '')
+        waypoints_path_param = self.get_parameter('waypoints_path').value
+        if not waypoints_path_param or waypoints_path_param == "":
+            # Use default path from package
+            from ament_index_python.packages import get_package_share_directory
+            import os
+            package_dir = get_package_share_directory('f1tenth_gym_ros')
+            self.csv_path = os.path.join(package_dir, 'maps', 'opp_ref_path.csv')
+        else:
+            self.csv_path = waypoints_path_param
 
         self.wheelbase = 0.3302
         # mass = 3.47
@@ -62,10 +139,40 @@ class GymBridge(object):
         num_ego_vehicle = 1
         self.num_opponent_vehicle = 1
         # get param as private param
-        self.num_static_obstacles = rospy.get_param("~num_static_obstacles")
+        self.declare_parameter('num_static_obstacles', 0)
+        self.num_static_obstacles = self.get_parameter('num_static_obstacles').value
 
-        # remove extension
-        map_wo_ext = self.map_path.split(".")[0]
+        # remove extension from map path
+        # Handle both absolute paths and relative paths
+        import os
+        # Convert to absolute path if relative
+        if self.map_path and not os.path.isabs(self.map_path):
+            # Try relative to current working directory first
+            abs_map_path = os.path.abspath(self.map_path)
+            if os.path.exists(abs_map_path):
+                self.map_path = abs_map_path
+            else:
+                # Try relative to package directory
+                try:
+                    from ament_index_python.packages import get_package_share_directory
+                    package_dir = get_package_share_directory('f1tenth_gym_ros')
+                    abs_map_path = os.path.join(package_dir, os.path.basename(self.map_path))
+                    if os.path.exists(abs_map_path):
+                        self.map_path = abs_map_path
+                except:
+                    pass
+        
+        if os.path.exists(self.map_path):
+            # If it's a full path to yaml file, remove .yaml extension
+            if self.map_path.endswith('.yaml'):
+                map_wo_ext = self.map_path[:-5]  # Remove .yaml
+            else:
+                map_wo_ext = os.path.splitext(self.map_path)[0]
+        else:
+            # Fallback: just remove extension
+            map_wo_ext = os.path.splitext(self.map_path)[0]
+            self.get_logger().warn(f"Map path does not exist, using: {map_wo_ext}")
+        
         self.racecar_env = gym.make(
             "f110_gym:f110-v0",
             map=map_wo_ext,
@@ -82,16 +189,24 @@ class GymBridge(object):
 
         # init static obstacles list, num is num_static_obstacles
         self.static_obstacles = []
-        self.seed_rank = rospy.get_param("seed")
+        self.declare_parameter('seed', 0)
+        self.seed_rank = self.get_parameter('seed').value
         for i in range(self.num_static_obstacles):
             self.static_obstacles.append(
                 StaticAgent(csv_path=self.csv_path, seed=i + self.seed_rank)
             )
 
+        # Initialize obs to None to check if reset was successful
+        self.obs = None
         self.reset_env(
             num_static_obs=self.num_static_obstacles,
             num_opponent_vehicle=self.num_opponent_vehicle,
         )
+
+        # Check if reset was successful
+        if self.obs is None:
+            self.get_logger().error("Failed to reset environment in __init__")
+            raise RuntimeError("Failed to reset gym environment")
 
         # keep track of latest sim state
         self.ego_scan = list(self.obs["scans"][0])
@@ -102,60 +217,77 @@ class GymBridge(object):
         self.static_obs_collisions = [False for _ in range(self.num_static_obstacles)]
 
         # transform broadcaster
-        self.br = transform_broadcaster.TransformBroadcaster()
+        self.br = TransformBroadcaster(self)
 
         # pubs
-        self.ego_scan_pub = rospy.Publisher(
-            self.ego_scan_topic, LaserScan, queue_size=1
+        self.ego_scan_pub = self.create_publisher(
+            LaserScan, self.ego_scan_topic, 1
         )
-        self.ego_odom_pub = rospy.Publisher(self.ego_odom_topic, Odometry, queue_size=1)
-        self.opp_odom_pub = rospy.Publisher(self.opp_odom_topic, Odometry, queue_size=1)
-        self.info_pub = rospy.Publisher(self.race_info_topic, RaceInfo, queue_size=1)
-        self.static_obstacles_markers_pub = rospy.Publisher(
-            "/static_obstacles", MarkerArray, queue_size=1
+        self.ego_odom_pub = self.create_publisher(Odometry, self.ego_odom_topic, 1)
+        self.opp_odom_pub = self.create_publisher(Odometry, self.opp_odom_topic, 1)
+        self.info_pub = self.create_publisher(RaceInfo, self.race_info_topic, 1)
+        self.static_obstacles_markers_pub = self.create_publisher(
+            MarkerArray, "/static_obstacles", 1
         )
-        self.collision_check_pub = rospy.Publisher(
-            "/collision_check", Marker, queue_size=1
+        self.collision_check_pub = self.create_publisher(
+            Marker, "/collision_check", 1
+        )
+        
+        # Joint states publishers for robot_state_publisher
+        # robot_state_publisher needs joint_states to publish TF, even if empty
+        # In ROS 2, robot_state_publisher publishes static TF for fixed joints
+        # but we still need to publish joint_states to trigger it
+        self.ego_joint_states_pub = self.create_publisher(
+            JointState, '/ego_racecar/joint_states', 1
+        )
+        self.opp_joint_states_pub = self.create_publisher(
+            JointState, '/opp_racecar/joint_states', 1
         )
 
         # subs
-        self.drive_sub = rospy.Subscriber(
-            self.ego_drive_topic,
+        self.drive_sub = self.create_subscription(
             AckermannDriveStamped,
+            self.ego_drive_topic,
             self.drive_callback,
-            queue_size=1,
+            1,
         )
-        self.resetenv_sub = rospy.Subscriber(
-            self.reset_gym_env_topic, Bool, self.reset_gym_env_callback, queue_size=1
+        self.resetenv_sub = self.create_subscription(
+            Bool, self.reset_gym_env_topic, self.reset_gym_env_callback, 1
         )  # signal to reset gym env
 
         # Timer
-        self.timer = rospy.Timer(rospy.Duration(0.004), self.timer_callback)
+        self.timer = self.create_timer(0.004, self.timer_callback)
 
     def reset_env(self, num_static_obs, num_opponent_vehicle):
         # # init opponent agent
         # self.opp_agent = PurePursuitAgent(self.csv_path, self.wheelbase)
 
         # load ego initial states
-        ego_initial_x = rospy.get_param("ego_initial_x")
-        ego_initial_y = rospy.get_param("ego_initial_y")
-        ego_initial_theta = rospy.get_param("ego_initial_theta")
+        self.declare_parameter('ego_initial_x', 0.0)
+        self.declare_parameter('ego_initial_y', 0.0)
+        self.declare_parameter('ego_initial_theta', 0.0)
+        ego_initial_x = self.get_parameter('ego_initial_x').value
+        ego_initial_y = self.get_parameter('ego_initial_y').value
+        ego_initial_theta = self.get_parameter('ego_initial_theta').value
 
         ego_initial_state = np.array(
             [[ego_initial_x, ego_initial_y, ego_initial_theta]]
         )
 
         # load opp initial states
-        opp_initial_x = rospy.get_param("opp_initial_x")
-        opp_initial_y = rospy.get_param("opp_initial_y")
-        opp_initial_theta = rospy.get_param("opp_initial_theta")
+        self.declare_parameter('opp_initial_x', 0.0)
+        self.declare_parameter('opp_initial_y', 0.0)
+        self.declare_parameter('opp_initial_theta', 0.0)
+        opp_initial_x = self.get_parameter('opp_initial_x').value
+        opp_initial_y = self.get_parameter('opp_initial_y').value
+        opp_initial_theta = self.get_parameter('opp_initial_theta').value
 
         opp_initial_state = np.array(
             [[opp_initial_x, opp_initial_y, opp_initial_theta]]
         )
 
         self.static_obstacles = []
-        self.seed_rank = rospy.get_param("seed")
+        self.seed_rank = self.get_parameter('seed').value
         for i in range(self.num_static_obstacles):
             self.static_obstacles.append(
                 StaticAgent(csv_path=self.csv_path, seed=i + self.seed_rank)
@@ -172,7 +304,38 @@ class GymBridge(object):
         initial_state = np.concatenate((ego_initial_state, opp_initial_state), axis=0)
         for obs_state in random_static_obs_state:
             initial_state = np.concatenate((initial_state, obs_state), axis=0)
-        self.obs, reward, self.done, info = self.racecar_env.reset(initial_state)
+        # f110_gym requires reset() with poses argument, but OrderEnforcing wrapper doesn't accept it
+        # Solution: Use unwrapped environment directly for reset and step operations
+        # Set wrapper's _has_reset flag to True to bypass wrapper checks
+        if hasattr(self.racecar_env, 'unwrapped'):
+            # Get the actual f110_gym environment (unwrap all wrappers)
+            unwrapped_env = self.racecar_env.unwrapped
+            # Store reference to unwrapped environment for future step() calls
+            self._unwrapped_env = unwrapped_env
+            # Reset the unwrapped environment with initial_state
+            self.obs, reward, self.done, info = unwrapped_env.reset(initial_state)
+            # Manually set the wrapper's _has_reset flag to True
+            # This is needed because OrderEnforcing wrapper checks this flag in step()
+            # The wrapper stores the env in self.env, and _has_reset is on the wrapper itself
+            if hasattr(self.racecar_env, '_has_reset'):
+                self.racecar_env._has_reset = True
+            else:
+                # If _has_reset doesn't exist, try to find it in nested wrappers
+                wrapper = self.racecar_env
+                while hasattr(wrapper, 'env') or hasattr(wrapper, 'unwrapped'):
+                    if hasattr(wrapper, '_has_reset'):
+                        wrapper._has_reset = True
+                        break
+                    if hasattr(wrapper, 'env'):
+                        wrapper = wrapper.env
+                    elif hasattr(wrapper, 'unwrapped'):
+                        wrapper = wrapper.unwrapped
+                    else:
+                        break
+        else:
+            # No wrapper, reset directly
+            self.obs, reward, self.done, info = self.racecar_env.reset(initial_state)
+            self._unwrapped_env = self.racecar_env
 
         self.ego_pose = [ego_initial_x, ego_initial_y, ego_initial_theta]
         self.ego_speed = [0.0, 0.0, 0.0]
@@ -206,6 +369,12 @@ class GymBridge(object):
     def drive_callback(self, drive_msg):
         # print('in drive callback')
         # TODO: trigger opp agent plan, step env, update pose and steer and vel
+        
+        # Check if environment is initialized
+        if self.obs is None:
+            self.get_logger().warn("Environment not initialized, skipping drive callback")
+            return
+        
         ego_speed = drive_msg.drive.speed
         self.ego_steer = drive_msg.drive.steering_angle
         ego_control_vec = np.array([[self.ego_steer, ego_speed]])
@@ -217,7 +386,11 @@ class GymBridge(object):
         action_vec = np.concatenate((ego_control_vec, opp_control_vec), axis=0)
         for static_obs in self.static_obstacles_poses:
             action_vec = np.concatenate((action_vec, np.array([[0.0, 0.0]])), axis=0)
-        self.obs, step_reward, self.done, info = self.racecar_env.step(action_vec)
+        # Use unwrapped environment for step() to bypass OrderEnforcing wrapper
+        if hasattr(self, '_unwrapped_env') and self._unwrapped_env is not None:
+            self.obs, step_reward, self.done, info = self._unwrapped_env.step(action_vec)
+        else:
+            self.obs, step_reward, self.done, info = self.racecar_env.step(action_vec)
 
         if self.obs["collisions"][0]:
             self.ego_collision = True
@@ -242,8 +415,8 @@ class GymBridge(object):
                 False for _ in range(self.num_static_obstacles)
             ]
 
-    def timer_callback(self, timer):
-        ts = rospy.Time.now()
+    def timer_callback(self):
+        ts = self.get_clock().now().to_msg()
 
         # pub scan
         scan = LaserScan()
@@ -262,6 +435,11 @@ class GymBridge(object):
         self.publish_transforms(ts)
         self.publish_laser_transforms(ts)
         self.publish_wheel_transforms(ts)
+        
+        # publish joint states (required by robot_state_publisher)
+        # Even though our joints are mostly fixed, we need to publish joint_states
+        # to trigger robot_state_publisher to publish static TF
+        self.publish_joint_states(ts)
 
         # publish static obstacles marker
         self.publish_static_obstacle_markers(ts)
@@ -286,7 +464,7 @@ class GymBridge(object):
     def publish_odom(self, ts):
         ego_odom = Odometry()
         ego_odom.header.stamp = ts
-        ego_odom.header.frame_id = "/map"
+        ego_odom.header.frame_id = "map"
         ego_odom.child_frame_id = "ego_racecar/base_link"
         ego_odom.pose.pose.position.x = self.ego_pose[0]
         ego_odom.pose.pose.position.y = self.ego_pose[1]
@@ -302,7 +480,7 @@ class GymBridge(object):
 
         opp_odom = Odometry()
         opp_odom.header.stamp = ts
-        opp_odom.header.frame_id = "/map"
+        opp_odom.header.frame_id = "map"
         opp_odom.child_frame_id = "opp_racecar/base_link"
         opp_odom.pose.pose.position.x = self.opp_pose[0]
         opp_odom.pose.pose.position.y = self.opp_pose[1]
@@ -331,7 +509,7 @@ class GymBridge(object):
         ego_ts = TransformStamped()
         ego_ts.transform = ego_t
         ego_ts.header.stamp = ts
-        ego_ts.header.frame_id = "/map"
+        ego_ts.header.frame_id = "map"
         ego_ts.child_frame_id = "ego_racecar/base_link"
 
         opp_t = Transform()
@@ -347,7 +525,7 @@ class GymBridge(object):
         opp_ts = TransformStamped()
         opp_ts.transform = opp_t
         opp_ts.header.stamp = ts
-        opp_ts.header.frame_id = "/map"
+        opp_ts.header.frame_id = "map"
         opp_ts.child_frame_id = "opp_racecar/base_link"
 
         self.br.sendTransform(ego_ts)
@@ -368,7 +546,7 @@ class GymBridge(object):
             obs_ts = TransformStamped()
             obs_ts.transform = obs_t
             obs_ts.header.stamp = ts
-            obs_ts.header.frame_id = "/map"
+            obs_ts.header.frame_id = "map"
             obs_ts.child_frame_id = "static_obstacle_" + str(i) + "/base_link"
 
             self.br.sendTransform(obs_ts)
@@ -420,6 +598,41 @@ class GymBridge(object):
         opp_scan_ts.header.frame_id = "opp_racecar/base_link"
         opp_scan_ts.child_frame_id = "opp_racecar/laser"
         self.br.sendTransform(opp_scan_ts)
+
+    def publish_joint_states(self, ts):
+        """Publish joint states for robot_state_publisher.
+        
+        In ROS 2, robot_state_publisher publishes static TF for fixed joints
+        from the URDF, but we need to publish joint_states to trigger it.
+        For continuous joints (front wheels), we publish the steering angles.
+        """
+        # Ego racecar joint states
+        ego_joint_state = JointState()
+        ego_joint_state.header.stamp = ts
+        ego_joint_state.header.frame_id = ""  # Joint states don't need frame_id
+        # Add joint names for continuous joints (front wheels)
+        ego_joint_state.name = [
+            'front_left_hinge_to_wheel',
+            'front_right_hinge_to_wheel'
+        ]
+        # Steering angles (in radians) for front wheels
+        ego_joint_state.position = [self.ego_steer, self.ego_steer]
+        ego_joint_state.velocity = [0.0, 0.0]  # We don't track wheel velocities
+        ego_joint_state.effort = []
+        self.ego_joint_states_pub.publish(ego_joint_state)
+        
+        # Opponent racecar joint states
+        opp_joint_state = JointState()
+        opp_joint_state.header.stamp = ts
+        opp_joint_state.header.frame_id = ""
+        opp_joint_state.name = [
+            'front_left_hinge_to_wheel',
+            'front_right_hinge_to_wheel'
+        ]
+        opp_joint_state.position = [self.opp_steer, self.opp_steer]
+        opp_joint_state.velocity = [0.0, 0.0]
+        opp_joint_state.effort = []
+        self.opp_joint_states_pub.publish(opp_joint_state)
 
     def publish_static_obstacle_markers(self, ts):
         marker_array = MarkerArray()
@@ -485,6 +698,7 @@ class GymBridge(object):
 
 
 if __name__ == "__main__":
-    rospy.init_node("gym_bridge")
+    rclpy.init()
     gym_bridge = GymBridge()
-    rospy.spin()
+    rclpy.spin(gym_bridge)
+    rclpy.shutdown()

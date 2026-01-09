@@ -220,6 +220,28 @@ class F110Env(gym.Env):
         )
         self.sim.set_map(self.map_path, self.map_ext)
 
+        # Define action space: [steering_angle, velocity] for each agent
+        # steering_angle: typically [-0.4189, 0.4189] radians
+        # velocity: typically [-5.0, 20.0] m/s
+        self.action_space = spaces.Box(
+            low=np.array([self.params["s_min"], self.params["v_min"]] * self.num_agents),
+            high=np.array([self.params["s_max"], self.params["v_max"]] * self.num_agents),
+            dtype=np.float32
+        )
+
+        # Define observation space: laser scan (1080 beams) + pose info
+        # For simplicity, we'll use a large Box space
+        # In practice, observation space depends on what the environment returns
+        scan_size = 1080  # default number of beams
+        # observation includes: scan (scan_size), poses (num_agents * 3), etc.
+        # Using a large enough space to accommodate all observations
+        self.observation_space = spaces.Box(
+            low=-np.inf,
+            high=np.inf,
+            shape=(scan_size + self.num_agents * 3,),  # scan + poses
+            dtype=np.float32
+        )
+
         # stateful observations for rendering
         self.render_obs = None
 

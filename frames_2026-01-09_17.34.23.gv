@@ -1,0 +1,29 @@
+digraph G {
+"map" -> "ego_racecar/base_link"[label=" Broadcaster: default_authority\nAverage rate: 87.525\nBuffer length: 4.764\nMost recent transform: 1767947663.064693\nOldest transform: 1767947658.300331\n"];
+"map" -> "opp_racecar/base_link"[label=" Broadcaster: default_authority\nAverage rate: 85.846\nBuffer length: 4.764\nMost recent transform: 1767947663.064693\nOldest transform: 1767947658.300331\n"];
+"map" -> "static_obstacle_0/base_link"[label=" Broadcaster: default_authority\nAverage rate: 86.056\nBuffer length: 4.764\nMost recent transform: 1767947663.064693\nOldest transform: 1767947658.300331\n"];
+"map" -> "static_obstacle_1/base_link"[label=" Broadcaster: default_authority\nAverage rate: 83.537\nBuffer length: 4.764\nMost recent transform: 1767947663.064693\nOldest transform: 1767947658.300331\n"];
+"map" -> "static_obstacle_2/base_link"[label=" Broadcaster: default_authority\nAverage rate: 91.208\nBuffer length: 4.758\nMost recent transform: 1767947663.058678\nOldest transform: 1767947658.300331\n"];
+"map" -> "static_obstacle_3/base_link"[label=" Broadcaster: default_authority\nAverage rate: 89.527\nBuffer length: 4.758\nMost recent transform: 1767947663.058678\nOldest transform: 1767947658.300331\n"];
+"map" -> "static_obstacle_4/base_link"[label=" Broadcaster: default_authority\nAverage rate: 92.049\nBuffer length: 4.758\nMost recent transform: 1767947663.058678\nOldest transform: 1767947658.300331\n"];
+"ego_racecar/base_link" -> "ego_racecar/laser"[label=" Broadcaster: default_authority\nAverage rate: 90.788\nBuffer length: 4.758\nMost recent transform: 1767947663.058678\nOldest transform: 1767947658.300331\n"];
+"opp_racecar/base_link" -> "opp_racecar/laser"[label=" Broadcaster: default_authority\nAverage rate: 89.737\nBuffer length: 4.758\nMost recent transform: 1767947663.058678\nOldest transform: 1767947658.300331\n"];
+"ego_racecar/front_left_hinge" -> "ego_racecar/front_left_wheel"[label=" Broadcaster: default_authority\nAverage rate: 98.564\nBuffer length: 4.758\nMost recent transform: 1767947663.058678\nOldest transform: 1767947658.300331\n"];
+"ego_racecar/base_link" -> "ego_racecar/front_left_hinge"[label=" Broadcaster: default_authority\nAverage rate: 10000.0\nBuffer length: 0.0\nMost recent transform: 0.0\nOldest transform: 0.0\n"];
+"ego_racecar/front_right_hinge" -> "ego_racecar/front_right_wheel"[label=" Broadcaster: default_authority\nAverage rate: 97.723\nBuffer length: 4.758\nMost recent transform: 1767947663.058678\nOldest transform: 1767947658.300331\n"];
+"ego_racecar/base_link" -> "ego_racecar/front_right_hinge"[label=" Broadcaster: default_authority\nAverage rate: 10000.0\nBuffer length: 0.0\nMost recent transform: 0.0\nOldest transform: 0.0\n"];
+"opp_racecar/front_left_hinge" -> "opp_racecar/front_left_wheel"[label=" Broadcaster: default_authority\nAverage rate: 97.093\nBuffer length: 4.758\nMost recent transform: 1767947663.058678\nOldest transform: 1767947658.300331\n"];
+"opp_racecar/base_link" -> "opp_racecar/front_left_hinge"[label=" Broadcaster: default_authority\nAverage rate: 10000.0\nBuffer length: 0.0\nMost recent transform: 0.0\nOldest transform: 0.0\n"];
+"opp_racecar/front_right_hinge" -> "opp_racecar/front_right_wheel"[label=" Broadcaster: default_authority\nAverage rate: 95.411\nBuffer length: 4.758\nMost recent transform: 1767947663.058678\nOldest transform: 1767947658.300331\n"];
+"opp_racecar/base_link" -> "opp_racecar/front_right_hinge"[label=" Broadcaster: default_authority\nAverage rate: 10000.0\nBuffer length: 0.0\nMost recent transform: 0.0\nOldest transform: 0.0\n"];
+"opp_racecar/base_link" -> "opp_racecar/back_left_wheel"[label=" Broadcaster: default_authority\nAverage rate: 10000.0\nBuffer length: 0.0\nMost recent transform: 0.0\nOldest transform: 0.0\n"];
+"opp_racecar/base_link" -> "opp_racecar/back_right_wheel"[label=" Broadcaster: default_authority\nAverage rate: 10000.0\nBuffer length: 0.0\nMost recent transform: 0.0\nOldest transform: 0.0\n"];
+"opp_racecar/base_link" -> "opp_racecar/laser_model"[label=" Broadcaster: default_authority\nAverage rate: 10000.0\nBuffer length: 0.0\nMost recent transform: 0.0\nOldest transform: 0.0\n"];
+"ego_racecar/base_link" -> "ego_racecar/back_left_wheel"[label=" Broadcaster: default_authority\nAverage rate: 10000.0\nBuffer length: 0.0\nMost recent transform: 0.0\nOldest transform: 0.0\n"];
+"ego_racecar/base_link" -> "ego_racecar/back_right_wheel"[label=" Broadcaster: default_authority\nAverage rate: 10000.0\nBuffer length: 0.0\nMost recent transform: 0.0\nOldest transform: 0.0\n"];
+"ego_racecar/base_link" -> "ego_racecar/laser_model"[label=" Broadcaster: default_authority\nAverage rate: 10000.0\nBuffer length: 0.0\nMost recent transform: 0.0\nOldest transform: 0.0\n"];
+edge [style=invis];
+ subgraph cluster_legend { style=bold; color=black; label ="view_frames Result";
+"Recorded at time: 1767947663.2078784"[ shape=plaintext ] ;
+}->"map";
+}

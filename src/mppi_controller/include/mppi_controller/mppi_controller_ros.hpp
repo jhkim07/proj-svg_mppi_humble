@@ -12,22 +12,24 @@
 #include <string>
 #include <vector>
 
-#include <ackermann_msgs/AckermannDriveStamped.h>
-#include <geometry_msgs/PoseStamped.h>
-#include <geometry_msgs/TransformStamped.h>
-#include <mppi_metrics_msgs/MPPIMetrics.h>
-#include <nav_msgs/Odometry.h>
-#include <nav_msgs/Path.h>
-#include <ros/ros.h>
-#include <std_msgs/Bool.h>
-#include <std_msgs/Float32.h>
+ #include <ackermann_msgs/msg/ackermann_drive_stamped.hpp>
+#include <geometry_msgs/msg/pose_stamped.hpp>
+#include <geometry_msgs/msg/transform_stamped.hpp>
+#include <mppi_metrics_msgs/msg/mppi_metrics.hpp>
+#include <nav_msgs/msg/odometry.hpp>
+#include <nav_msgs/msg/path.hpp>
+#include <rclcpp/rclcpp.hpp>
+#include <std_msgs/msg/bool.hpp>
+#include <std_msgs/msg/empty.hpp>
+#include <std_msgs/msg/float32.hpp>
 #include <tf2/utils.h>
-#include <tf2_eigen/tf2_eigen.h>
-#include <tf2_geometry_msgs/tf2_geometry_msgs.h>
+#include <tf2_eigen/tf2_eigen.hpp>
+#include <tf2_geometry_msgs/tf2_geometry_msgs.hpp>
 #include <tf2_ros/transform_broadcaster.h>
 #include <tf2_ros/transform_listener.h>
-#include <visualization_msgs/Marker.h>
-#include <visualization_msgs/MarkerArray.h>
+#include <tf2_ros/buffer.h>
+#include <visualization_msgs/msg/marker.hpp>
+#include <visualization_msgs/msg/marker_array.hpp>
 #include <grid_map_core/GridMap.hpp>
 #include <grid_map_ros/grid_map_ros.hpp>
 
@@ -39,7 +41,7 @@
 #include "mppi_controller/stein_variational_mpc.hpp"
 
 namespace mppi {
-    class MPPIControllerROS {
+    class MPPIControllerROS : public rclcpp::Node {
     public:
         MPPIControllerROS();
         ~MPPIControllerROS(){};
@@ -57,39 +59,33 @@ namespace mppi {
         std::mutex mtx_;
 
         /* ros system variables */
-        ros::NodeHandle nh_;          //!< @brief ros public node handle
-        ros::NodeHandle private_nh_;  //!< @brief ros private node handle
-
         std::string robot_frame_id_;
         std::string map_frame_id_;
-        tf2_ros::Buffer tf_buffer_;
-        tf2_ros::TransformListener tf_listener_;
+        std::shared_ptr<tf2_ros::Buffer> tf_buffer_;
+        std::shared_ptr<tf2_ros::TransformListener> tf_listener_;
 
         /* pub sub */
-        ros::Subscriber sub_reference_sdf_;   //!< @brief reference sdf subscriber
-        ros::Subscriber sub_odom_;            //!< @brief robot odom subscriber
-        ros::Subscriber sub_occupancy_grid_;  //!< @brief costmap subscriber (nav_msgs::OccupancyGrid for costmap_2d)
-        ros::Subscriber sub_grid_map_;        //!< @brief grid map subscriber (grid_map_msgs::GridMap for local costmap)
-        ros::Timer timer_control_;            //!< @brief timer for control command commutation
-        ros::Publisher pub_ackermann_cmd_;
-        ros::Subscriber sub_activated_;
-        ros::Subscriber sub_backward_point_;
-
-        ros::Subscriber sub_start_cmd_;
-        ros::Subscriber sub_stop_cmd_;
+        rclcpp::Subscription<grid_map_msgs::msg::GridMap>::SharedPtr sub_reference_sdf_;   //!< @brief reference sdf subscriber
+        rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr sub_odom_;            //!< @brief robot odom subscriber
+        rclcpp::Subscription<grid_map_msgs::msg::GridMap>::SharedPtr sub_grid_map_;        //!< @brief grid map subscriber (grid_map_msgs::GridMap for local costmap)
+        rclcpp::TimerBase::SharedPtr timer_control_;            //!< @brief timer for control command commutation
+        rclcpp::Publisher<ackermann_msgs::msg::AckermannDriveStamped>::SharedPtr pub_ackermann_cmd_;
+        rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr sub_activated_;
+        rclcpp::Subscription<std_msgs::msg::Empty>::SharedPtr sub_start_cmd_;
+        rclcpp::Subscription<std_msgs::msg::Empty>::SharedPtr sub_stop_cmd_;
 
         // For debug
         StopWatch stop_watch_;                             //!< @brief stop watch for calculation time
-        ros::Publisher pub_best_path_;                     //!< @brief best path topic publisher
-        ros::Publisher pub_nominal_path_;                  //!< @brief nominal path topic publisher
-        ros::Publisher pub_candidate_paths_;               //!< @brief candidate paths topic publisher
-        ros::Publisher pub_proposal_state_distributions_;  //!< @brief proposal state distribution topic publisher
-        ros::Publisher pub_control_covariances_;           //!< @brief control covariance topic publisher
-        ros::Publisher pub_calculation_time_;              //!< @brief calculation time topic publisher
-        ros::Publisher pub_speed_;                         //!< @brief robot speed topic publisher
-        ros::Publisher pub_collision_rate_;                //!< @brief collision rate topic publisher
-        ros::Publisher pub_cost_;                          //!< @brief cost topic publisher
-        ros::Publisher pub_mppi_metrics_;                  //!< @brief mppi metrics topic publisher
+        rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr pub_best_path_;                     //!< @brief best path topic publisher
+        rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr pub_nominal_path_;                  //!< @brief nominal path topic publisher
+        rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr pub_candidate_paths_;               //!< @brief candidate paths topic publisher
+        rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr pub_proposal_state_distributions_;  //!< @brief proposal state distribution topic publisher
+        rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr pub_control_covariances_;           //!< @brief control covariance topic publisher
+        rclcpp::Publisher<std_msgs::msg::Float32>::SharedPtr pub_calculation_time_;              //!< @brief calculation time topic publisher
+        rclcpp::Publisher<std_msgs::msg::Float32>::SharedPtr pub_speed_;                         //!< @brief robot speed topic publisher
+        rclcpp::Publisher<std_msgs::msg::Float32>::SharedPtr pub_collision_rate_;                //!< @brief collision rate topic publisher
+        rclcpp::Publisher<std_msgs::msg::Float32>::SharedPtr pub_cost_;                          //!< @brief cost topic publisher
+        rclcpp::Publisher<mppi_metrics_msgs::msg::MPPIMetrics>::SharedPtr pub_mppi_metrics_;                  //!< @brief mppi metrics topic publisher
 
         /*control system parametes*/
         double control_sampling_time_;  //!< @brief control interval [s]
@@ -108,7 +104,7 @@ namespace mppi {
         double collision_rate_threshold_ = 0.95;  // [0, 1] If collision rate is over this value, stop robot
         grid_map::GridMap obstacle_map_;          // value = [0, 100], 100: collision, 0: free (obstacle layer)
         grid_map::GridMap reference_sdf_;
-        ackermann_msgs::AckermannDriveStamped control_msg_;
+        ackermann_msgs::msg::AckermannDriveStamped control_msg_;
 
         double steer_1st_delay_ = 0.1;
 
@@ -129,43 +125,43 @@ namespace mppi {
          * @brief Main loop
          *
          */
-        void timer_callback(const ros::TimerEvent&);
+        void timer_callback();
 
-        void start_cmd_callback(const std_msgs::Empty& msg);
+        void start_cmd_callback(const std_msgs::msg::Empty::SharedPtr msg);
 
-        void stop_cmd_callback(const std_msgs::Empty& msg);
+        void stop_cmd_callback(const std_msgs::msg::Empty::SharedPtr msg);
 
-        void callback_odom(const nav_msgs::Odometry& odom);
+        void callback_odom(const nav_msgs::msg::Odometry::SharedPtr odom);
 
-        void callback_odom_with_pose(const nav_msgs::Odometry& odom);
+        void callback_odom_with_pose(const nav_msgs::msg::Odometry::SharedPtr odom);
 
-        void callback_reference_sdf(const grid_map_msgs::GridMap& grid_map);
+        void callback_reference_sdf(const grid_map_msgs::msg::GridMap::SharedPtr grid_map);
 
-        void callback_grid_map(const grid_map_msgs::GridMap& grid_map);
+        void callback_grid_map(const grid_map_msgs::msg::GridMap::SharedPtr grid_map);
 
-        void callback_activate_signal(const std_msgs::Bool& is_activate);
+        void callback_activate_signal(const std_msgs::msg::Bool::SharedPtr is_activate);
 
         void publish_candidate_paths(const std::vector<mppi::cpu::StateSeq>& state_seq_batch,
                                      const std::vector<double>& weights,
-                                     const ros::Publisher& publisher) const;
+                                     const rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr& publisher) const;
 
         void publish_traj(const mppi::cpu::StateSeq& state_seq,
                           const std::string& name_space,
                           const std::string& rgb,
-                          const ros::Publisher& publisher) const;
+                          const rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr& publisher) const;
 
         void publish_path(const mppi::cpu::StateSeq& state_seq,
                           const std::string& name_space,
                           const std::string& rgb,
-                          const ros::Publisher& publisher) const;
+                          const rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr& publisher) const;
 
         void publish_control_covs(const mppi::cpu::StateSeq& mean,
                                   const mppi::cpu::ControlSeqCovMatrices& cov_matrices,
-                                  const ros::Publisher& publisher) const;
+                                  const rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr& publisher) const;
 
         void publish_state_seq_dists(const mppi::cpu::StateSeq& state_seq,
                                      const mppi::cpu::XYCovMatrices& cov_matrices,
-                                     const ros::Publisher& publisher) const;
+                                     const rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr& publisher) const;
     };
 
 }  // namespace mppi

@@ -1,8 +1,9 @@
 #include "reference_waypoint_loader/reference_waypoint_loader.hpp"
 
 int main(int argc, char** argv) {
-    ros::init(argc, argv, "reference_waypoint_loader");
-    planning::ReferenceWaypointLoader reference_waypoint_loader;
-    ros::spin();
+    rclcpp::init(argc, argv);
+    auto node = std::make_shared<planning::ReferenceWaypointLoader>();
+    rclcpp::spin(node);
+    rclcpp::shutdown();
     return 0;
 }

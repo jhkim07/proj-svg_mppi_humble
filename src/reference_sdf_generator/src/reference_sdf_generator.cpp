@@ -3,77 +3,95 @@
 namespace reference_sdf_generator {
 
 ReferenceSDFGenerator::ReferenceSDFGenerator()
-    : nh_(""),
-      private_nh_("~"),
-      tf_listener_(tf_buffer_),
+    : Node("reference_sdf_generator"),
       reference_sdf_(std::vector<std::string>({distance_field_layer_name_, angle_field_layer_name_, speed_field_layer_name_})) {
+    // Initialize TF buffer and listener
+    tf_buffer_ = std::make_shared<tf2_ros::Buffer>(this->get_clock());
+    tf_listener_ = std::make_shared<tf2_ros::TransformListener>(*tf_buffer_);
+
     // set parameters from ros parameter server
-    private_nh_.param("update_rate", update_rate_, 0.05);
-    private_nh_.param("thread_num", thread_num_, 4);
-    private_nh_.param("num_waypoints", num_waypoints_, 30);
-    private_nh_.param("backward_margin_num", backward_margin_num_, 5);
-    private_nh_.param("waypoint_interval", waypoint_interval_, 0.1);
-    private_nh_.param("ref_path_map_resolution", ref_path_map_resolution_, 0.1);
-    private_nh_.param("ref_path_map_width", ref_path_map_width_, 50.0);
-    private_nh_.param("ref_path_map_height", ref_path_map_height_, 50.0);
-    private_nh_.param("max_speed", max_speed_, 100.0);
-    private_nh_.param("reference_speed_scale", reference_speed_scale_, 1.0);
-    // private_nh_.param("submap_center_ahead", submap_center_ahead_, 3.0);
-    // private_nh_.param("submap_length", submap_length_, 15.0);
-    // private_nh_.param("submap_width", submap_width_, 15.0);
+    this->declare_parameter("update_rate", 0.05);
+    this->declare_parameter("thread_num", 4);
+    this->declare_parameter("num_waypoints", 30);
+    this->declare_parameter("backward_margin_num", 5);
+    this->declare_parameter("waypoint_interval", 0.1);
+    this->declare_parameter("ref_path_map_resolution", 0.1);
+    this->declare_parameter("ref_path_map_width", 50.0);
+    this->declare_parameter("ref_path_map_height", 50.0);
+    this->declare_parameter("max_speed", 100.0);
+    this->declare_parameter("reference_speed_scale", 1.0);
+
+    this->get_parameter("update_rate", update_rate_);
+    this->get_parameter("thread_num", thread_num_);
+    this->get_parameter("num_waypoints", num_waypoints_);
+    this->get_parameter("backward_margin_num", backward_margin_num_);
+    this->get_parameter("waypoint_interval", waypoint_interval_);
+    this->get_parameter("ref_path_map_resolution", ref_path_map_resolution_);
+    this->get_parameter("ref_path_map_width", ref_path_map_width_);
+    this->get_parameter("ref_path_map_height", ref_path_map_height_);
+    this->get_parameter("max_speed", max_speed_);
+    this->get_parameter("reference_speed_scale", reference_speed_scale_);
 
     std::string out_sdf_topic;
     std::string in_waypoints_topic;
     std::string out_backward_point_topic;
 
-    private_nh_.param("in_waypoints_topic", in_waypoints_topic, static_cast<std::string>("reference_waypoint"));
-    private_nh_.param("robot_frame_id", robot_frame_id_, static_cast<std::string>("base_link"));
-    private_nh_.param("map_frame_id", map_frame_id_, static_cast<std::string>("map"));
-    private_nh_.param("out_sdf_topic", out_sdf_topic, static_cast<std::string>("reference_sdf"));
-    private_nh_.param("backward_point_topic", out_backward_point_topic, static_cast<std::string>("backward_point"));
+    this->declare_parameter("in_waypoints_topic", std::string("reference_waypoint"));
+    this->declare_parameter("robot_frame_id", std::string("base_link"));
+    this->declare_parameter("map_frame_id", std::string("map"));
+    this->declare_parameter("out_sdf_topic", std::string("reference_sdf"));
+    this->declare_parameter("backward_point_topic", std::string("backward_point"));
+
+    this->get_parameter("in_waypoints_topic", in_waypoints_topic);
+    this->get_parameter("robot_frame_id", robot_frame_id_);
+    this->get_parameter("map_frame_id", map_frame_id_);
+    this->get_parameter("out_sdf_topic", out_sdf_topic);
+    this->get_parameter("backward_point_topic", out_backward_point_topic);
 
     // initialize reference path grid map
     reference_sdf_.setFrameId(map_frame_id_);
     reference_sdf_.setGeometry(grid_map::Length(ref_path_map_width_, ref_path_map_height_), ref_path_map_resolution_, grid_map::Position(0.0, 0.0));
 
     // set publishers and subscribers
-    sub_ref_path_ = nh_.subscribe(in_waypoints_topic, 1, &ReferenceSDFGenerator::callback_waypoints, this);
-    timer_control_ = nh_.createTimer(ros::Duration(update_rate_), &ReferenceSDFGenerator::timer_callback, this);
-    pub_reference_sdf_ = nh_.advertise<grid_map_msgs::GridMap>(out_sdf_topic, 1, true);
-    pub_backward_point_ = nh_.advertise<geometry_msgs::PointStamped>(out_backward_point_topic, 1, true);
+    sub_ref_path_ = this->create_subscription<waypoint_msgs::msg::Waypoint>(
+        in_waypoints_topic, rclcpp::QoS(1).transient_local(), std::bind(&ReferenceSDFGenerator::callback_waypoints, this, std::placeholders::_1));
+    timer_control_ = this->create_wall_timer(
+        std::chrono::duration<double>(update_rate_), std::bind(&ReferenceSDFGenerator::timer_callback, this));
+    pub_reference_sdf_ = this->create_publisher<grid_map_msgs::msg::GridMap>(out_sdf_topic, rclcpp::QoS(1).transient_local());
+    pub_backward_point_ = this->create_publisher<geometry_msgs::msg::PointStamped>(out_backward_point_topic, rclcpp::QoS(1).transient_local());
 
     // For debug
-    pub_waypoints_ = nh_.advertise<visualization_msgs::MarkerArray>("reference_sdf/waypoints", 1, true);
-    // pub_calc_time_ = nh_.advertise<std_msgs::Float32>("reference_sdf/calc_time", 1, true);
+    pub_waypoints_ = this->create_publisher<visualization_msgs::msg::MarkerArray>("reference_sdf/waypoints", rclcpp::QoS(1).transient_local());
+    // pub_calc_time_ = this->create_publisher<std_msgs::msg::Float32>("reference_sdf/calc_time", 10);
 }
 
-void ReferenceSDFGenerator::callback_waypoints(const waypoint_msgs::Waypoint& waypoints_msg) {
-    if (waypoints_msg.poses.size() == 0) {
-        ROS_WARN_THROTTLE(5.0, "[ReferenceSDFGenerator]Received waypoints is empty");
+void ReferenceSDFGenerator::callback_waypoints(const waypoint_msgs::msg::Waypoint::SharedPtr waypoints_msg) {
+    if (waypoints_msg->poses.size() == 0) {
+        RCLCPP_WARN_THROTTLE(this->get_logger(), *this->get_clock(), 5000, "[ReferenceSDFGenerator]Received waypoints is empty");
         waypoints_msg_.poses.clear();
         waypoints_msg_.twists.clear();
         return;
     } else {
-        ROS_INFO("[ReferenceSDFGenerator]New waypoints is received.");
+        RCLCPP_INFO(this->get_logger(), "[ReferenceSDFGenerator]New waypoints is received.");
     }
-    waypoints_msg_ = waypoints_msg;
+    waypoints_msg_ = *waypoints_msg;
     is_waypoints_ok_ = true;
 }
 
 // main loop
-void ReferenceSDFGenerator::timer_callback([[maybe_unused]] const ros::TimerEvent& te) {
+void ReferenceSDFGenerator::timer_callback() {
     /* Status check */
     if (!is_waypoints_ok_) {
-        ROS_WARN_THROTTLE(5.0, "[ReferenceSDFGenerator] path is not ready");
+        RCLCPP_WARN_THROTTLE(this->get_logger(), *this->get_clock(), 5000, "[ReferenceSDFGenerator] path is not ready");
         return;
     }
 
     // get current robot state
-    geometry_msgs::TransformStamped trans_form_stamped;
+    geometry_msgs::msg::TransformStamped trans_form_stamped;
     try {
-        trans_form_stamped = tf_buffer_.lookupTransform(map_frame_id_, robot_frame_id_, ros::Time(0));
+        trans_form_stamped = tf_buffer_->lookupTransform(map_frame_id_, robot_frame_id_, tf2::TimePointZero);
     } catch (const tf2::TransformException& ex) {
-        ROS_WARN_THROTTLE(3.0, "[ReferenceSDFGenerator] %s", ex.what());
+        RCLCPP_WARN_THROTTLE(this->get_logger(), *this->get_clock(), 3000, "[ReferenceSDFGenerator] %s", ex.what());
         return;
     };
     RobotState robot_state;
@@ -99,28 +117,27 @@ void ReferenceSDFGenerator::timer_callback([[maybe_unused]] const ros::TimerEven
     // pub_calc_time_.publish(calc_time_msg);
 
     // Publish reference SDF
-    grid_map_msgs::GridMap message;
-    grid_map::GridMapRosConverter::toMessage(reference_sdf_, message);
-    message.info.header.stamp = ros::Time::now();
-    pub_reference_sdf_.publish(message);
+    auto message = grid_map::GridMapRosConverter::toMessage(reference_sdf_);
+    message->header.stamp = this->now();
+    pub_reference_sdf_->publish(*message);
 
     // Publish backward point
-    geometry_msgs::PointStamped backward_point_msg;
+    geometry_msgs::msg::PointStamped backward_point_msg;
     backward_point_msg.header.frame_id = map_frame_id_;
-    backward_point_msg.header.stamp = ros::Time::now();
+    backward_point_msg.header.stamp = this->now();
     backward_point_msg.point.x = waypoints[0].x;
     backward_point_msg.point.y = waypoints[0].y;
     backward_point_msg.point.z = 0;
-    pub_backward_point_.publish(backward_point_msg);
+    pub_backward_point_->publish(backward_point_msg);
 
     // Publish waypoints for debug
     publish_waypoints(waypoints);
 }
 
-int ReferenceSDFGenerator::find_nearest_index(const std::vector<geometry_msgs::PoseStamped>& path, const RobotState& current_state) const {
+int ReferenceSDFGenerator::find_nearest_index(const std::vector<geometry_msgs::msg::PoseStamped>& path, const RobotState& current_state) const {
     int nearest_idx = 0;
     double min_dist = std::numeric_limits<double>::max();
-    geometry_msgs::Point pos;
+    geometry_msgs::msg::Point pos;
     for (size_t i = 0; i < path.size(); i++) {
         const double dist = distance(path[i].pose.position, current_state);
         if (dist < min_dist) {
@@ -131,7 +148,7 @@ int ReferenceSDFGenerator::find_nearest_index(const std::vector<geometry_msgs::P
     return nearest_idx;
 }
 
-int ReferenceSDFGenerator::find_lookahead_index(const std::vector<geometry_msgs::PoseStamped>& path,
+int ReferenceSDFGenerator::find_lookahead_index(const std::vector<geometry_msgs::msg::PoseStamped>& path,
                                                 const int& nearest_index,
                                                 const double& lookahead_dist) const {
     // Find target waypoint index with loop path
@@ -150,11 +167,11 @@ int ReferenceSDFGenerator::find_lookahead_index(const std::vector<geometry_msgs:
     return target_waypoint_idx_;
 }
 
-ReferenceSDFGenerator::Waypoints ReferenceSDFGenerator::calc_waypoints(const waypoint_msgs::Waypoint& waypoints_msg,
+ReferenceSDFGenerator::Waypoints ReferenceSDFGenerator::calc_waypoints(const waypoint_msgs::msg::Waypoint& waypoints_msg,
                                                                        const RobotState& current_state) const {
     Waypoints waypoints;
 
-    auto get_waypoint = [](const waypoint_msgs::Waypoint& waypoints_msgs, const int& index) {
+    auto get_waypoint = [](const waypoint_msgs::msg::Waypoint& waypoints_msgs, const int& index) {
         RobotState waypoint;
         waypoint.x = waypoints_msgs.poses[index].pose.position.x;
         waypoint.y = waypoints_msgs.poses[index].pose.position.y;
@@ -246,18 +263,16 @@ void ReferenceSDFGenerator::build_reference_sdf(const Waypoints& waypoints, cons
 }
 
 void ReferenceSDFGenerator::publish_waypoints(const Waypoints& waypoints) const {
-    visualization_msgs::MarkerArray marker_array;
-    visualization_msgs::Marker arrow;
+    visualization_msgs::msg::MarkerArray marker_array;
+    visualization_msgs::msg::Marker arrow;
     arrow.header.frame_id = map_frame_id_;
-    arrow.header.stamp = ros::Time::now();
+    arrow.header.stamp = this->now();
     arrow.ns = "waypoints";
-    arrow.type = visualization_msgs::Marker::ARROW;
-    arrow.action = visualization_msgs::Marker::ADD;
-    geometry_msgs::Vector3 arrow_scale;
-    arrow_scale.x = 0.02;
-    arrow_scale.y = 0.04;
-    arrow_scale.z = 0.1;
-    arrow.scale = arrow_scale;
+    arrow.type = visualization_msgs::msg::Marker::ARROW;
+    arrow.action = visualization_msgs::msg::Marker::ADD;
+    arrow.scale.x = 0.02;
+    arrow.scale.y = 0.04;
+    arrow.scale.z = 0.1;
     arrow.pose.position.x = 0.0;
     arrow.pose.position.y = 0.0;
     arrow.pose.position.z = 0.0;
@@ -269,18 +284,21 @@ void ReferenceSDFGenerator::publish_waypoints(const Waypoints& waypoints) const 
     arrow.color.r = 0.0;
     arrow.color.g = 1.0;
     arrow.color.b = 0.0;
-    arrow.lifetime = ros::Duration(0.1);
+    builtin_interfaces::msg::Duration lifetime;
+    lifetime.sec = 0;
+    lifetime.nanosec = 100000000;  // 0.1 seconds
+    arrow.lifetime = lifetime;
     arrow.points.resize(2);
 
     for (size_t i = 0; i < waypoints.size(); i++) {
-        arrow.id = i;
+        arrow.id = static_cast<int32_t>(i);
         const double length = 0.3;
-        geometry_msgs::Point start;
+        geometry_msgs::msg::Point start;
         start.x = waypoints[i].x;
         start.y = waypoints[i].y;
         start.z = 0.1;
 
-        geometry_msgs::Point end;
+        geometry_msgs::msg::Point end;
         end.x = waypoints[i].x + length * cos(waypoints[i].yaw);
         end.y = waypoints[i].y + length * sin(waypoints[i].yaw);
         end.z = 0.1;
@@ -291,7 +309,7 @@ void ReferenceSDFGenerator::publish_waypoints(const Waypoints& waypoints) const 
         marker_array.markers.push_back(arrow);
     }
 
-    pub_waypoints_.publish(marker_array);
+    pub_waypoints_->publish(marker_array);
 }
 
 }  // namespace reference_sdf_generator

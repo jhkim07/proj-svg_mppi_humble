@@ -4,31 +4,27 @@
 #include <filesystem>
 #include <vector>
 
-#include <ros/console.h>
-#include <ros/ros.h>
+#include <rclcpp/rclcpp.hpp>
 
-#include <nav_msgs/Path.h>
-#include <visualization_msgs/MarkerArray.h>
-#include <waypoint_msgs/Waypoint.h>  // custom msg
+#include <nav_msgs/msg/path.hpp>
+#include <visualization_msgs/msg/marker_array.hpp>
+#include <waypoint_msgs/msg/waypoint.hpp>  // custom msg
 
 #include "reference_waypoint_loader/rapidcsv.h"
 #include "reference_waypoint_loader/tinycolormap.hpp"
 
 namespace planning {
 
-class ReferenceWaypointLoader {
+class ReferenceWaypointLoader : public rclcpp::Node {
 public:
     ReferenceWaypointLoader();
     ~ReferenceWaypointLoader(){};
 
 private:
-    ros::NodeHandle nh_;
-    ros::NodeHandle private_nh_;
-
     /* publisher */
-    ros::Publisher reference_waypoint_pub_;
-    ros::Publisher reference_path_pub_;
-    ros::Publisher reference_rvizmarker_pub_;
+    rclcpp::Publisher<waypoint_msgs::msg::Waypoint>::SharedPtr reference_waypoint_pub_;
+    rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr reference_path_pub_;
+    rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr reference_rvizmarker_pub_;
 
     /* system params */
     std::string csv_waypoint_;

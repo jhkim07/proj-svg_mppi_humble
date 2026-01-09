@@ -1,8 +1,9 @@
 #include "mppi_controller/mppi_controller_ros.hpp"
 
 int main(int argc, char** argv) {
-    ros::init(argc, argv, "mppi_controller");
-    mppi::MPPIControllerROS mppi_controller;
-    ros::spin();
+    rclcpp::init(argc, argv);
+    auto node = std::make_shared<mppi::MPPIControllerROS>();
+    rclcpp::spin(node);
+    rclcpp::shutdown();
     return 0;
 };

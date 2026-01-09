@@ -6,61 +6,48 @@ option(BUILD_WITH_GPU "Build with GPU support" OFF)
 add_compile_options(-std=c++17)
 add_compile_options(-Wall -Wextra)
 add_compile_options(-O3 -fopenmp)
-# set(CMAKE_MODULE_PATH ${CMAKE_MODULE_PATH} "${CMAKE_CURRENT_LIST_DIR}/cmake")
+
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
   set(CMAKE_BUILD_TYPE "RelWithDebInfo" CACHE STRING "Choose the type of build." FORCE)
   set_property(CACHE CMAKE_BUILD_TYPE PROPERTY STRINGS "Debug" "Release" "MinSizeRel" "RelWithDebInfo")
 endif()
 
-## Find catkin macros and libraries
-## if COMPONENTS list like find_package(catkin REQUIRED COMPONENTS xyz)
-## is used, also find other catkin packages
-find_package(catkin REQUIRED COMPONENTS
-  ackermann_msgs
-  geometry_msgs
-  nav_msgs
-  roscpp
-  std_msgs
-  tf2_geometry_msgs
-  tf2_ros
-  grid_map_core
-  grid_map_ros
-  grid_map_filters
-  grid_map_loader
-  grid_map_msgs
-  grid_map_rviz_plugin
-  grid_map_visualization
-  mppi_metrics_msgs
-)
+# Find dependencies
+find_package(ament_cmake REQUIRED)
+find_package(ackermann_msgs REQUIRED)
+find_package(geometry_msgs REQUIRED)
+find_package(nav_msgs REQUIRED)
+find_package(rclcpp REQUIRED)
+find_package(std_msgs REQUIRED)
+find_package(tf2_geometry_msgs REQUIRED)
+find_package(tf2_ros REQUIRED)
+find_package(tf2_eigen REQUIRED)
+find_package(grid_map_core REQUIRED)
+find_package(grid_map_ros REQUIRED)
+find_package(grid_map_msgs REQUIRED)
+# Note: grid_map_rviz_plugin and grid_map_visualization require Qt5
+# Removed as they are not needed for core functionality
+# find_package(grid_map_rviz_plugin QUIET)
+# find_package(grid_map_visualization QUIET)
+find_package(mppi_metrics_msgs REQUIRED)
+find_package(visualization_msgs REQUIRED)
 
 find_package(Eigen3 REQUIRED)
 
 # For OpenMP
-# set(OpenMP_HOME "/usr/lib/llvm-10")
-# set(OpenMP_omp_LIBRARY "${OpenMP_HOME}/lib/")
-# set(OpenMP_C_FLAGS "-fopenmp -I${OpenMP_HOME}/include/openmp -lomp -L${OpenMP_omp_LIBRARY}" CACHE STRING "" FORCE)
-# set(OpenMP_CXX_FLAGS "-fopenmp -I${OpenMP_HOME}/include/openmp -lomp -L${OpenMP_omp_LIBRARY}" CACHE STRING "" FORCE)
-# set(OpenMP_C_LIB_NAMES "omp")
-# set(OpenMP_CXX_LIB_NAMES "omp")
 find_package(OpenMP REQUIRED)
 if(OpenMP_FOUND)
-    set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} ${OpenMP_C_FLAGS}")
-    set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} ${OpenMP_CXX_FLAGS}")
+    if(TARGET OpenMP::OpenMP_CXX)
+        set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} ${OpenMP_CXX_FLAGS}")
+    endif()
 endif()
-
 
 if(BUILD_WITH_GPU)
   find_package(CUDA REQUIRED)
   include_directories(${CUDA_INCLUDE_DIRS})
   link_directories(${CUDA_LIBRARY_DIRS})
+  enable_language(CUDA)
 endif()
-
-catkin_package(
- INCLUDE_DIRS include
-#  LIBRARIES mppi
-#  CATKIN_DEPENDS ackermann_msgs geometry_msgs nav_msgs roscpp std_msgs tf2_geometry_msgs tf2_ros
-#  DEPENDS system_lib
-)
 
 ###########
 ## Build ##
@@ -75,18 +62,21 @@ add_library(mppi_solver SHARED
   src/stein_variational_mpc.cpp
   src/stein_variational_guided_mppi.cpp
 )
-target_link_libraries(mppi_solver
-  ${catkin_LIBRARIES}
+
+ament_target_dependencies(mppi_solver
+  grid_map_core
+  grid_map_ros
+  grid_map_msgs
 )
-if (OPENMP_FOUND)
-    if (TARGET OpenMP::OpenMP_CXX)
+
+if(OPENMP_FOUND)
+    if(TARGET OpenMP::OpenMP_CXX)
         target_link_libraries(mppi_solver OpenMP::OpenMP_CXX)
-    endif ()
-endif ()
+    endif()
+endif()
 
 target_include_directories(mppi_solver PUBLIC
   include
-  ${catkin_INCLUDE_DIRS}
   ${EIGEN3_INCLUDE_DIR}
 )
 
@@ -94,39 +84,63 @@ target_include_directories(mppi_solver PUBLIC
 add_executable(${PROJECT_NAME}_node 
   src/mppi_controller_node.cpp
   src/mppi_controller_ros.cpp
-  )
+)
+
+ament_target_dependencies(${PROJECT_NAME}_node
+  ackermann_msgs
+  geometry_msgs
+  nav_msgs
+  rclcpp
+  std_msgs
+  tf2_geometry_msgs
+  tf2_ros
+  tf2_eigen
+  grid_map_core
+  grid_map_ros
+  grid_map_msgs
+  mppi_metrics_msgs
+  visualization_msgs
+)
+
 target_include_directories(${PROJECT_NAME}_node PUBLIC
   include
-  ${catkin_INCLUDE_DIRS}
   ${EIGEN3_INCLUDE_DIR}
 )
-target_link_libraries(${PROJECT_NAME}_node PRIVATE
-  ${catkin_LIBRARIES}
+
+target_link_libraries(${PROJECT_NAME}_node 
   mppi_solver
 )
 
-
 ### CUDA ###
 if(BUILD_WITH_GPU)
-  set(CUDA_NVCC_FLAGS "--expt-relaxed-constexpr")
+  set(CMAKE_CUDA_STANDARD 17)
+  set(CMAKE_CUDA_FLAGS "${CMAKE_CUDA_FLAGS} --expt-relaxed-constexpr")
   add_definitions(-DUSE_CUDA)
 
-  cuda_add_library(mppi_solver_gpu SHARED
+  add_library(mppi_solver_gpu SHARED
     src/mppi_gpu.cu
   )
 
   target_include_directories(mppi_solver_gpu PRIVATE
     include
-    ${catkin_INCLUDE_DIRS}
+    ${CUDA_INCLUDE_DIRS}
     ${EIGEN3_INCLUDE_DIR}
   )
 
+  ament_target_dependencies(mppi_solver_gpu
+    grid_map_core
+    grid_map_ros
+    grid_map_msgs
+  )
+
   target_link_libraries(mppi_solver_gpu 
-    ${catkin_LIBRARIES}
     ${CUDA_LIBRARIES}
     ${CUDA_curand_LIBRARY}
   )
-  cuda_add_cublas_to_target(mppi_solver_gpu)
+  find_library(CUBLAS_LIB cublas)
+  if(CUBLAS_LIB)
+    target_link_libraries(mppi_solver_gpu ${CUBLAS_LIB})
+  endif()
 
   # add mppi_solver_gpu to mppi_solver
   target_link_libraries(mppi_solver
@@ -135,18 +149,31 @@ if(BUILD_WITH_GPU)
   add_dependencies(mppi_solver mppi_solver_gpu)
 endif()
 
+#############
+## Install ##
+#############
 
-install(
-  TARGETS
-    ${PROJECT_NAME}_node
-  ARCHIVE DESTINATION ${CATKIN_PACKAGE_LIB_DESTINATION}
-  LIBRARY DESTINATION ${CATKIN_PACKAGE_LIB_DESTINATION}
-  RUNTIME DESTINATION ${CATKIN_PACKAGE_BIN_DESTINATION}
+install(TARGETS
+  ${PROJECT_NAME}_node
+  mppi_solver
+  ARCHIVE DESTINATION lib
+  LIBRARY DESTINATION lib
+  RUNTIME DESTINATION lib/${PROJECT_NAME}
 )
 
-install(
-  DIRECTORY
-    launch
-    config
-  DESTINATION ${CATKIN_PACKAGE_SHARE_DESTINATION}
+if(BUILD_WITH_GPU)
+  install(TARGETS
+    mppi_solver_gpu
+    ARCHIVE DESTINATION lib
+    LIBRARY DESTINATION lib
+    RUNTIME DESTINATION bin
+  )
+endif()
+
+install(DIRECTORY
+  launch
+  config
+  DESTINATION share/${PROJECT_NAME}
 )
+
+ament_package()
